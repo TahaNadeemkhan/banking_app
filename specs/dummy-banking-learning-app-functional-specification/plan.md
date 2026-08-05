@@ -25,3 +25,28 @@
 - Missing env vars can break client->server calls; mitigate with `.env.example` defaults and explicit frontend error when `NEXT_PUBLIC_API_BASE_URL` is unset.
 - Port mismatches between services can cause connectivity failures; document default ports and ensure scripts use them.
 - CORS misconfiguration can block browser requests; keep allowed origin explicit and configurable.
+
+## GLA-447 · Design SQLite schema for users, account balance, and transaction ledger
+
+**Approach:** Add a small SQLite migration system in the backend that applies ordered SQL migration files at startup. Create an initial schema migration with `users`, `accounts`, and `transactions` tables, enforce foreign keys, and model money in integer minor units (`*_amount_minor`). Keep transaction history immutable by adding triggers that block updates and deletes on the ledger table.
+
+**Files:**
+- `backend/app/main.py`: initialize database and apply migrations during app startup.
+- `backend/app/db/__init__.py`: expose database helpers package.
+- `backend/app/db/config.py`: centralize SQLite database path resolution and env override.
+- `backend/app/db/connection.py`: create SQLite connections with FK enforcement and row factory.
+- `backend/app/db/migrate.py`: implement migration runner and migration history table.
+- `backend/app/db/migrations/0001_initial_schema.sql`: define users/accounts/transactions schema, constraints, indexes, and immutability triggers.
+- `backend/.env.example`: document backend SQLite database path setting.
+- `backend/tests/test_migrations.py`: verify migration creates expected schema/constraints and immutable transaction behavior.
+
+**Criteria → implementation:**
+- Database includes users, accounts, and transactions with foreign keys → create all three tables with FK constraints (`accounts.user_id -> users.id`, `transactions.account_id -> accounts.id`, optional `transactions.recipient_user_id -> users.id`).
+- Transaction records include action type, amount, timestamp, and optional recipient reference → add `action_type`, `amount_minor`, `created_at`, and nullable `recipient_user_id` + `recipient_reference` columns.
+- Schema supports querying account balance and ordered transaction history for a signed-in user → keep current balance in `accounts.balance_minor`, add indexes on `accounts.user_id` and `(transactions.account_id, transactions.created_at, transactions.id)` for stable ordered history access.
+- Monetary values use integer minor units → all persisted money amounts are `INTEGER` with non-negative checks.
+
+**Risks / edge cases:**
+- SQLite does not enforce immutability by default; add `BEFORE UPDATE/DELETE` triggers on `transactions` to prevent ledger mutation.
+- Future operations may write duplicate accounts per user accidentally; enforce `UNIQUE` on `accounts.user_id` to keep one account per learner.
+- Timestamp ordering ties can happen at the same second; include `id` as a tie-breaker in indexed history ordering.
