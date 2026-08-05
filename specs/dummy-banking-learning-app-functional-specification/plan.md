@@ -50,3 +50,22 @@
 - SQLite does not enforce immutability by default; add `BEFORE UPDATE/DELETE` triggers on `transactions` to prevent ledger mutation.
 - Future operations may write duplicate accounts per user accidentally; enforce `UNIQUE` on `accounts.user_id` to keep one account per learner.
 - Timestamp ordering ties can happen at the same second; include `id` as a tie-breaker in indexed history ordering.
+
+## GLA-449 · Enforce access control for protected API routes
+
+**Approach:** Introduce a backend auth module that validates signed session tokens (with expiration) and resolves the signed-in user identity from token claims. Apply that validation as a FastAPI dependency on the protected money/history routes so unauthenticated or invalid sessions are rejected with a consistent 401 payload before route logic executes.
+
+**Files:**
+- `backend/app/auth.py`: add session token signing/verification utilities plus dependency helpers to resolve the current user from `Authorization: Bearer ...`.
+- `backend/app/main.py`: register protected route stubs for `/balance`, `/deposit`, `/withdraw`, `/transfer`, and `/transactions` that all require the auth dependency and receive the resolved user identity.
+- `backend/tests/test_auth_protection.py`: add API tests that assert 401 behavior for missing/invalid/expired tokens and successful dependency-based user resolution for valid tokens.
+
+**Criteria → implementation:**
+- Unauthenticated requests to protected endpoints return 401 with consistent error payload → central auth dependency raises the same `HTTPException(status_code=401, detail="Authentication required")` for missing/invalid credentials across all protected routes.
+- Authenticated requests reach business handlers with resolved user identity → protected route handlers accept injected session user data from dependency and return a placeholder success payload proving identity resolution.
+- Expired or invalid session token is rejected and does not mutate account data → token verification checks signature and expiry before handler execution; invalid/expired tokens short-circuit to 401.
+
+**Risks / edge cases:**
+- Token format parsing/signature mistakes can cause false accepts/rejects; mitigate with explicit tests for malformed, tampered, and expired tokens.
+- No login flow exists yet in this repo snapshot, so token issuance is internal utility-based for now; keep auth module reusable so upcoming login ticket can issue the same format.
+- Protected business routes are not implemented yet; use lightweight stubs now while enforcing guard behavior required by this ticket.
