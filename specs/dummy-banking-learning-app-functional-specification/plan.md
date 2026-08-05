@@ -50,3 +50,21 @@
 - SQLite does not enforce immutability by default; add `BEFORE UPDATE/DELETE` triggers on `transactions` to prevent ledger mutation.
 - Future operations may write duplicate accounts per user accidentally; enforce `UNIQUE` on `accounts.user_id` to keep one account per learner.
 - Timestamp ordering ties can happen at the same second; include `id` as a tie-breaker in indexed history ordering.
+
+## GLA-450 · Build balance retrieval endpoint
+
+**Approach:** Add a protected `GET /balance` API route in FastAPI that resolves the signed-in user from a request auth header, looks up that user’s persisted account balance in SQLite, and returns it in major currency units normalized to two-decimal precision for UI display. Keep the endpoint narrow to this ticket by implementing only balance read behavior and auth rejection for signed-out requests.
+
+**Files:**
+- `backend/app/main.py`: add `GET /balance`, signed-in user resolution dependency, SQLite read query, and balance normalization helper.
+- `backend/tests/test_balance_endpoint.py`: add API tests covering authenticated balance retrieval, normalized numeric response amount, and 401 for signed-out requests.
+
+**Criteria → implementation:**
+- GET `/balance` returns latest persisted balance for authenticated user → query `accounts.balance_minor` by resolved `user_id` and convert from minor units.
+- Response format is consistent with frontend needs and includes numeric amount → return JSON payload with numeric `balance` field in major units (`float`) normalized for currency display.
+- Endpoint returns 401 for signed-out requests → require auth header in dependency and raise HTTP 401 when missing/invalid.
+
+**Risks / edge cases:**
+- JSON numbers do not preserve trailing zeros (`10.00` may serialize as `10.0`); normalize to two-decimal numeric value for UI handling.
+- Missing account row for an authenticated user can happen with inconsistent seed data; return 404 to avoid exposing incorrect defaults.
+- Header parsing errors (blank/non-integer auth value) should be treated as unauthenticated and return 401.
