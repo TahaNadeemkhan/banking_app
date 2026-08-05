@@ -50,3 +50,24 @@
 - SQLite does not enforce immutability by default; add `BEFORE UPDATE/DELETE` triggers on `transactions` to prevent ledger mutation.
 - Future operations may write duplicate accounts per user accidentally; enforce `UNIQUE` on `accounts.user_id` to keep one account per learner.
 - Timestamp ordering ties can happen at the same second; include `id` as a tie-breaker in indexed history ordering.
+
+## GLA-448 · Implement dummy registration and login APIs
+
+**Approach:** Implement lightweight auth flows in FastAPI with `POST /register` and `POST /login`, backed by SQLite user/account records. Validate required credentials, hash passwords before persistence, and issue signed session tokens that can later be resolved to a user for protected routes. Keep behavior explicit and deterministic with clear validation/auth error payloads.
+
+**Files:**
+- `backend/app/main.py`: add registration and login endpoints wired to auth service functions.
+- `backend/app/auth.py` (new): centralize credential validation, password hashing/verification, token issuance/validation, and DB helpers for auth operations.
+- `backend/app/schemas.py` (new): define request/response models for auth endpoints.
+- `backend/tests/test_auth_api.py` (new): integration tests for register/login behavior, credential errors, duplicate users, and token usability via auth resolution.
+- `backend/.env.example`: document auth token secret/TTL configuration used by the backend.
+
+**Criteria → implementation:**
+- Registration creates a new user record and initialized account balance → `/register` inserts `users` row with hashed password and corresponding `accounts` row with zero starting balance in one transaction.
+- Login with valid credentials returns token and invalid credentials return clear error → `/login` verifies username/password against stored hash, returns bearer token on success, and standardized 401 error for invalid credentials.
+- Authentication token can be used for protected money/history endpoints → implement token validation helper/dependency that resolves authenticated user identity from `Authorization: Bearer <token>` for reuse by protected endpoint tickets.
+
+**Risks / edge cases:**
+- Credential rules are underspecified in spec; use minimal required non-blank username/password validation with clear messages.
+- Password storage must never persist raw credentials; enforce salted PBKDF2 hashing with encoded hash format.
+- Missing/invalid token format should be rejected consistently so later protected routes can rely on uniform auth handling.
