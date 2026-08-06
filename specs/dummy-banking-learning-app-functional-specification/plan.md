@@ -50,3 +50,21 @@
 - SQLite does not enforce immutability by default; add `BEFORE UPDATE/DELETE` triggers on `transactions` to prevent ledger mutation.
 - Future operations may write duplicate accounts per user accidentally; enforce `UNIQUE` on `accounts.user_id` to keep one account per learner.
 - Timestamp ordering ties can happen at the same second; include `id` as a tie-breaker in indexed history ordering.
+
+## GLA-451 · Implement deposit transaction API with validation and ledger write
+
+**Approach:** Add a `POST /deposit` FastAPI handler with strict amount validation and a transactional SQLite write path that updates the authenticated user's account balance and inserts exactly one deposit transaction row on success. Use integer minor units for persistence and convert responses to two-decimal numeric balances for API consumers.
+
+**Files:**
+- `backend/app/main.py`: add request/response schemas, amount parsing/validation helpers, authenticated account lookup, and the `POST /deposit` endpoint with atomic SQL operations.
+- `backend/tests/test_deposit_api.py`: add endpoint tests for validation failures, successful balance updates, and transaction-ledger invariants.
+
+**Criteria → implementation:**
+- Non-numeric, blank, zero, and negative amounts rejected with clear validation messages → validate `amount` input with explicit error text per invalid class and return `422` without any account or transaction mutations.
+- Successful deposit increases balance by exactly submitted amount and returns updated balance → perform `balance_minor = balance_minor + amount_minor` inside a single DB transaction and respond with updated numeric balance.
+- Exactly one transaction history row created per successful deposit and none for failed validations → insert one `transactions` row only after a successful balance update; validation failures exit before writes.
+
+**Risks / edge cases:**
+- Concurrency can cause race conditions; avoid read-modify-write by updating balance directly in SQL and committing account+ledger writes together.
+- Decimal precision or float conversion drift can corrupt money values; parse with `Decimal`, enforce positive values, and convert to minor units with controlled rounding.
+- Account lookup failure for an authenticated identity could otherwise produce partial behavior; return `404` when no account exists and do not write ledger data.
