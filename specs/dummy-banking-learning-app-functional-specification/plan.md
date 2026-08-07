@@ -86,3 +86,25 @@
 - Multiple transactions can share the same timestamp granularity in SQLite; include `id` as a tie-breaker in ordering.
 - Authenticated user without an account should not leak or fabricate history; return `404` for missing account.
 - Response formatting must stay UI-friendly; convert minor units to decimal float consistently with existing balance response behavior.
+
+## GLA-455 · Create registration and sign-in frontend screens with auth state handling
+
+**Approach:** Add dedicated `/register` and `/login` app-router pages with client-side form validation, async submission states, and inline error/success feedback. Introduce a small auth client utility for storing/removing a session token in `localStorage`, and update API helpers to send that token on authenticated requests. Route successful registration/login to a protected `/account` route and gate that route client-side so signed-out users are redirected to `/login`.
+
+**Files:**
+- `frontend/src/lib/api.ts`: extend API helpers with auth request/response types plus login/register calls and authenticated header support.
+- `frontend/src/lib/auth.ts` (new): centralized session token persistence helpers and browser-safe token read/write utilities.
+- `frontend/src/app/login/page.tsx` (new): sign-in screen, validation, invalid-credential error rendering, and success routing.
+- `frontend/src/app/register/page.tsx` (new): registration screen, validation/error rendering, and success routing.
+- `frontend/src/app/account/page.tsx` (new): minimal authenticated landing page for successful auth flow and sign-out action.
+- `frontend/src/app/page.tsx`: route visitors into auth flow (`/login`) or account home based on stored session.
+
+**Criteria → implementation:**
+- Signed-out visitors can access registration and sign-in screens only → keep `/register` and `/login` public, redirect signed-out users away from `/` and `/account` to `/login`, and protect `/account` on client load.
+- Invalid credentials and validation errors are rendered with clear corrective messages → validate required fields before submit and render API/server errors inline for both forms.
+- Successful auth routes user to account home and stores session token for API calls → persist returned token in `localStorage`, route to `/account`, and have API helper include bearer token header when present.
+
+**Risks / edge cases:**
+- Credential rules are not fully specified in the spec; implement minimal required-field validation and preserve backend-provided error details for clarity.
+- Client-only storage is unavailable during SSR; keep token access inside browser-safe helpers and use client components for guarded routing.
+- Backend auth payload may differ while APIs evolve; handle missing token/user fields defensively and show a clear fallback error.
