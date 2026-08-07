@@ -49,6 +49,16 @@ class DepositResponse(BaseModel):
     balance: float
 
 
+class TransactionHistoryItem(BaseModel):
+    action_type: str
+    amount: float
+    timestamp: str
+
+
+class TransactionsResponse(BaseModel):
+    transactions: list[TransactionHistoryItem]
+
+
 def _amount_minor_to_float(amount_minor: int) -> float:
     return float(Decimal(amount_minor) / Decimal("100"))
 
@@ -160,3 +170,39 @@ def deposit(
         connection.close()
 
     return DepositResponse(balance=_amount_minor_to_float(updated_balance_minor))
+
+
+@app.get("/transactions", response_model=TransactionsResponse)
+def get_transactions(
+    user_id: int = Depends(get_authenticated_user_id),
+) -> TransactionsResponse:
+    connection = connect_sqlite(get_database_path())
+    try:
+        account = connection.execute(
+            "SELECT id FROM accounts WHERE user_id = ?;",
+            (user_id,),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        rows = connection.execute(
+            """
+            SELECT action_type, amount_minor, created_at
+            FROM transactions
+            WHERE account_id = ?
+            ORDER BY created_at DESC, id DESC;
+            """,
+            (account["id"],),
+        ).fetchall()
+    finally:
+        connection.close()
+
+    transactions = [
+        TransactionHistoryItem(
+            action_type=row["action_type"],
+            amount=_amount_minor_to_float(row["amount_minor"]),
+            timestamp=row["created_at"],
+        )
+        for row in rows
+    ]
+    return TransactionsResponse(transactions=transactions)

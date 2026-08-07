@@ -68,3 +68,21 @@
 - Concurrency can cause race conditions; avoid read-modify-write by updating balance directly in SQL and committing account+ledger writes together.
 - Decimal precision or float conversion drift can corrupt money values; parse with `Decimal`, enforce positive values, and convert to minor units with controlled rounding.
 - Account lookup failure for an authenticated identity could otherwise produce partial behavior; return `404` when no account exists and do not write ledger data.
+
+## GLA-454 · Implement transaction history API with empty-state support
+
+**Approach:** Add an authenticated `GET /transactions` endpoint that resolves the caller's account and returns transaction history rows in a deterministic sort order. Shape each item with the minimum readable fields (`action_type`, `amount`, `timestamp`) using existing money conversion helpers, and return an empty list with `200` when no rows exist.
+
+**Files:**
+- `backend/app/main.py`: add response schemas and the `GET /transactions` handler with stable SQL ordering and auth/account checks.
+- `backend/tests/test_transactions_api.py`: add API tests for required fields, empty-state response, and ordering stability across repeated requests.
+
+**Criteria → implementation:**
+- Endpoint returns action type, amount, and timestamp for each transaction item → serialize each DB row to `{action_type, amount, timestamp}` in the response payload.
+- No history returns empty collection with 200 → when transaction query returns no rows, respond with `{"transactions": []}` and status `200`.
+- Ordering is consistent/stable across repeated requests → always query with deterministic `ORDER BY created_at DESC, id DESC` and verify repeated requests return identical sequence.
+
+**Risks / edge cases:**
+- Multiple transactions can share the same timestamp granularity in SQLite; include `id` as a tie-breaker in ordering.
+- Authenticated user without an account should not leak or fabricate history; return `404` for missing account.
+- Response formatting must stay UI-friendly; convert minor units to decimal float consistently with existing balance response behavior.
