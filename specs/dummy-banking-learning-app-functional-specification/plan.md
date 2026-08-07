@@ -68,3 +68,21 @@
 - Concurrency can cause race conditions; avoid read-modify-write by updating balance directly in SQL and committing account+ledger writes together.
 - Decimal precision or float conversion drift can corrupt money values; parse with `Decimal`, enforce positive values, and convert to minor units with controlled rounding.
 - Account lookup failure for an authenticated identity could otherwise produce partial behavior; return `404` when no account exists and do not write ledger data.
+
+## GLA-453 · Implement transfer API with recipient validation and atomic debit
+
+**Approach:** Add a `POST /transfer` endpoint alongside the existing deposit API using the same amount-validation helper and auth dependency. Validate that `recipient_reference` is present and non-blank before touching the database. Execute balance sufficiency check, account debit, and transfer-ledger insert inside a single SQLite transaction (`BEGIN IMMEDIATE`) so failed checks leave no mutations and successful transfers are atomic.
+
+**Files:**
+- `backend/app/main.py`: add transfer request/response models and `POST /transfer` handler with recipient validation, insufficient-funds guard, atomic balance decrement, and transfer history write including recipient reference.
+- `backend/tests/test_transfer_api.py` (new): cover missing recipient validation, insufficient-funds rejection, and successful transfer debit + single transfer history record with recipient reference.
+
+**Criteria → implementation:**
+- Missing recipient reference returns validation error and no ledger/balance mutation → reject `None`, empty, or whitespace-only `recipient_reference` with `422` before DB writes; test asserts unchanged balance and zero transfer records.
+- Transfer amount greater than available balance is rejected with insufficient-funds error → compare requested minor amount to current `balance_minor` in transaction and return `400` with insufficient-funds detail when exceeded; test asserts no mutations.
+- Successful transfer decreases sender balance by exact amount and creates one transfer history record including recipient reference → atomically decrement `accounts.balance_minor`, insert one `transactions` row (`action_type='transfer'`, `recipient_reference` set), and return updated balance; test asserts exact final balance and exactly one history row.
+
+**Risks / edge cases:**
+- Recipient identification method is unspecified in open questions; implement ticket-scoped requirement as free-form non-empty `recipient_reference` capture only (no recipient account lookup).
+- Race conditions on concurrent transfers could overdraw if not serialized; `BEGIN IMMEDIATE` plus in-transaction sufficiency check prevents partial/competing debits.
+- Validation failures must not create history; keep all validation checks before SQL mutation and verify via tests.
