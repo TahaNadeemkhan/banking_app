@@ -1,4 +1,8 @@
 import os
+import base64
+import hashlib
+import hmac
+import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -17,6 +21,7 @@ load_dotenv(BASE_DIR / ".env")
 
 app_name = os.getenv("APP_NAME", "Dummy Banking API")
 frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+auth_token_secret = os.getenv("AUTH_TOKEN_SECRET", "dummy-banking-dev-secret")
 
 app = FastAPI(title=app_name)
 
@@ -59,6 +64,17 @@ class TransactionsResponse(BaseModel):
     transactions: list[TransactionHistoryItem]
 
 
+class AuthRequest(BaseModel):
+    username: Any
+    password: Any
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AuthResponse(BaseModel):
+    token: str
+
+
 def _amount_minor_to_float(amount_minor: int) -> float:
     return float(Decimal(amount_minor) / Decimal("100"))
 
@@ -98,9 +114,125 @@ def _parse_amount_to_minor(amount: Any) -> int:
     return int(amount_decimal * 100)
 
 
+def _validate_credentials(payload: AuthRequest) -> tuple[str, str]:
+    username_raw = payload.username
+    password_raw = payload.password
+
+    if not isinstance(username_raw, str) or username_raw.strip() == "":
+        raise HTTPException(status_code=422, detail="Username is required.")
+
+    if not isinstance(password_raw, str) or password_raw == "":
+        raise HTTPException(status_code=422, detail="Password is required.")
+
+    return username_raw.strip(), password_raw
+
+
+def _hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+def _verify_password(password: str, stored_password_hash: str) -> bool:
+    try:
+        salt_hex, digest_hex = stored_password_hash.split("$", maxsplit=1)
+        salt = bytes.fromhex(salt_hex)
+        expected_digest = bytes.fromhex(digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+    candidate_digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, 100_000
+    )
+    return hmac.compare_digest(candidate_digest, expected_digest)
+
+
+def _sign_token_payload(payload: str) -> str:
+    return hmac.new(
+        auth_token_secret.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _issue_auth_token(user_id: int) -> str:
+    issued_at = int(time.time())
+    payload = f"{user_id}:{issued_at}"
+    signature = _sign_token_payload(payload)
+    raw_token = f"{payload}:{signature}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw_token).decode("utf-8").rstrip("=")
+
+
+def _decode_and_validate_auth_token(token: str) -> int:
+    if token.strip() == "":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    padding = "=" * (-len(token) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode(f"{token}{padding}").decode("utf-8")
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    parts = decoded.split(":")
+    if len(parts) != 3:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    user_id_part, issued_at_part, provided_signature = parts
+    if issued_at_part.strip() == "":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    payload = f"{user_id_part}:{issued_at_part}"
+    expected_signature = _sign_token_payload(payload)
+    if not hmac.compare_digest(provided_signature, expected_signature):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    try:
+        user_id = int(user_id_part)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    if user_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token.",
+        )
+
+    return user_id
+
+
 def get_authenticated_user_id(
+    authorization: str | None = Header(default=None, alias="Authorization"),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ) -> int:
+    if authorization is not None and authorization.strip() != "":
+        prefix = "Bearer "
+        if not authorization.startswith(prefix):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authorization scheme.",
+            )
+
+        token = authorization[len(prefix) :].strip()
+        return _decode_and_validate_auth_token(token)
+
     if x_user_id is None or x_user_id.strip() == "":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -122,6 +254,64 @@ def get_authenticated_user_id(
         )
 
     return user_id
+
+
+@app.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: AuthRequest) -> AuthResponse:
+    username, password = _validate_credentials(payload)
+    password_hash = _hash_password(password)
+
+    connection = connect_sqlite(get_database_path())
+    try:
+        connection.execute("BEGIN IMMEDIATE;")
+        existing = connection.execute(
+            "SELECT id FROM users WHERE username = ?;",
+            (username,),
+        ).fetchone()
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Username is already registered.",
+            )
+
+        user_id = connection.execute(
+            "INSERT INTO users(username, password_hash) VALUES (?, ?);",
+            (username, password_hash),
+        ).lastrowid
+        connection.execute(
+            "INSERT INTO accounts(user_id, balance_minor) VALUES (?, ?);",
+            (user_id, 0),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return AuthResponse(token=_issue_auth_token(user_id))
+
+
+@app.post("/login", response_model=AuthResponse)
+def login(payload: AuthRequest) -> AuthResponse:
+    username, password = _validate_credentials(payload)
+
+    connection = connect_sqlite(get_database_path())
+    try:
+        user = connection.execute(
+            "SELECT id, password_hash FROM users WHERE username = ?;",
+            (username,),
+        ).fetchone()
+    finally:
+        connection.close()
+
+    if user is None or not _verify_password(password, user["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+
+    return AuthResponse(token=_issue_auth_token(user["id"]))
 
 
 @app.post("/deposit", response_model=DepositResponse)
