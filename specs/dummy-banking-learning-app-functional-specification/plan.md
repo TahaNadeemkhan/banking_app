@@ -108,3 +108,21 @@
 - Credential rules are not fully specified in the spec; implement minimal required-field validation and preserve backend-provided error details for clarity.
 - Client-only storage is unavailable during SSR; keep token access inside browser-safe helpers and use client components for guarded routing.
 - Backend auth payload may differ while APIs evolve; handle missing token/user fields defensively and show a clear fallback error.
+
+## GLA-455 · Create registration and sign-in frontend screens with auth state handling (attempt 2 correction)
+
+**Approach:** Keep the existing frontend auth screens and token persistence flow, and close the rejected gap by wiring backend auth for real: implement `POST /register` and `POST /login` in FastAPI, issue a bearer token, and make protected endpoints accept that token so the frontend's stored session token works end-to-end for API calls.
+
+**Files:**
+- `backend/app/main.py`: add registration/login request handling, credential validation, password hashing/verification, bearer token issue/validation, and token-based user resolution for protected endpoints.
+- `backend/tests/test_auth_api.py` (new): validate register/login behavior and verify a token from auth endpoints can call protected APIs (`/deposit`, `/transactions`) without mocked responses.
+
+**Criteria → implementation:**
+- Signed-out visitors can access registration and sign-in screens only → keep current frontend routing/guards unchanged from attempt 1.
+- Invalid credentials and validation errors are rendered with clear corrective messages → backend auth endpoints return clear `detail` messages; frontend already renders these inline.
+- Successful auth routes user to account home and stores session token for API calls → existing frontend still stores token and routes to `/account`; backend now returns real tokens and protected APIs accept `Authorization: Bearer <token>`.
+
+**Risks / edge cases:**
+- Existing backend tests currently use `X-User-Id`; preserve backward compatibility while adding bearer-token support to avoid regressions.
+- Token format/signature errors must fail safely; reject malformed/invalid signatures with `401` and no data mutation.
+- Duplicate usernames on registration should return a deterministic conflict response rather than leaking DB errors.
