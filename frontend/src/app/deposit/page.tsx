@@ -1,0 +1,15 @@
+import Link from "next/link";
+
+export default function DepositPage() {
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-4 px-6 py-10">
+      <h1 className="text-3xl font-semibold tracking-tight">Deposit</h1>
+      <p className="text-sm text-slate-600">
+        Deposit form will be implemented in a follow-up ticket.
+      </p>
+      <Link href="/" className="text-sm font-medium text-slate-900 underline">
+        Back to account home
+      </Link>
+    </main>
+  );
+}
