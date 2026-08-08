@@ -86,3 +86,45 @@
 - Multiple transactions can share the same timestamp granularity in SQLite; include `id` as a tie-breaker in ordering.
 - Authenticated user without an account should not leak or fabricate history; return `404` for missing account.
 - Response formatting must stay UI-friendly; convert minor units to decimal float consistently with existing balance response behavior.
+
+## GLA-456 · Build account home UI with live balance and protected navigation
+
+**Approach:** Replace the current frontend landing page with an authenticated account home experience. On load, validate that a client-side session token exists before rendering protected content. If present, request the latest balance from `GET /balance`, show an explicit loading state while fetching, then render the current balance and quick-action navigation cards for deposit, withdraw, transfer, and transaction history. If auth is missing or rejected, redirect to sign-in before account details are shown.
+
+**Files:**
+- `frontend/src/lib/api.ts`: add authenticated balance fetch helper and shared auth/session utilities used by protected UI.
+- `frontend/src/app/page.tsx`: implement protected account home screen with session check, loading/error states, live balance rendering, and quick-action links.
+- `frontend/src/app/sign-in/page.tsx`: add a minimal sign-in route target for protected redirects.
+- `frontend/src/app/deposit/page.tsx`: add deposit placeholder screen so quick action navigation resolves.
+- `frontend/src/app/withdraw/page.tsx`: add withdraw placeholder screen so quick action navigation resolves.
+- `frontend/src/app/transfer/page.tsx`: add transfer placeholder screen so quick action navigation resolves.
+- `frontend/src/app/history/page.tsx`: add transaction history placeholder screen so quick action navigation resolves.
+
+**Criteria → implementation:**
+- Account home shows loading state then current balance from `GET /balance` → on mount, gate content by session validation, fetch `/balance`, display loading copy until response returns, and render normalized balance value when successful.
+- Quick actions navigate to deposit, withdraw, transfer, and history screens → render four primary links on account home to `/deposit`, `/withdraw`, `/transfer`, and `/history`.
+- If session is invalid, user is redirected to sign-in before protected content is shown → if session token is missing or `/balance` returns `401`, clear session and route to `/sign-in` while keeping account content hidden.
+
+**Risks / edge cases:**
+- Existing backend currently uses header-based dummy auth; keep auth header helper centralized so account home can work with current backend contract while remaining easy to align with future token flow.
+- Route redirect flicker can leak protected content briefly; render only neutral loading state until auth check/fetch completes.
+- Balance API failures other than auth should not hard-crash the screen; show clear retry guidance and keep quick actions available only after successful protected load.
+
+## GLA-456 · Build account home UI with live balance and protected navigation (attempt 2 correction)
+
+**Approach:** Keep the existing account home behavior, and add shared client-side protection for the four quick-action destination views. Each protected page will now perform the same session check flow used by account home: require a stored session token, validate it against `GET /balance`, and redirect to `/sign-in` on missing/invalid auth before protected page content renders.
+
+**Files:**
+- `frontend/src/components/protected-view.tsx`: new shared route-guard wrapper that checks for a session token, validates it via API, and gates rendering until auth is confirmed.
+- `frontend/src/app/deposit/page.tsx`: wrap deposit placeholder content with the shared protected-view guard.
+- `frontend/src/app/withdraw/page.tsx`: wrap withdraw placeholder content with the shared protected-view guard.
+- `frontend/src/app/transfer/page.tsx`: wrap transfer placeholder content with the shared protected-view guard.
+- `frontend/src/app/history/page.tsx`: wrap history placeholder content with the shared protected-view guard.
+
+**Criteria → implementation:**
+- Protected navigation for deposit/withdraw/transfer/history requires signed-in access → all four pages now render through a shared guard that checks session presence and validates token against protected API.
+- Invalid or missing session redirects before protected content is shown → guard displays a neutral checking state and runs `router.replace("/sign-in")` for missing tokens or `401` responses, clearing stale session tokens first.
+
+**Risks / edge cases:**
+- Non-auth API failures during guard validation (e.g., backend unavailable) could block access for valid users; handle this by showing an explicit error/retry state rather than rendering protected content.
+- Repeated per-page validation calls add extra requests; acceptable for this correction ticket to enforce spec-compliant protection consistently.
