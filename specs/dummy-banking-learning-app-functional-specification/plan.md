@@ -109,3 +109,22 @@
 - Existing backend currently uses header-based dummy auth; keep auth header helper centralized so account home can work with current backend contract while remaining easy to align with future token flow.
 - Route redirect flicker can leak protected content briefly; render only neutral loading state until auth check/fetch completes.
 - Balance API failures other than auth should not hard-crash the screen; show clear retry guidance and keep quick actions available only after successful protected load.
+
+## GLA-456 · Build account home UI with live balance and protected navigation (attempt 2 correction)
+
+**Approach:** Keep the existing account home behavior, and add shared client-side protection for the four quick-action destination views. Each protected page will now perform the same session check flow used by account home: require a stored session token, validate it against `GET /balance`, and redirect to `/sign-in` on missing/invalid auth before protected page content renders.
+
+**Files:**
+- `frontend/src/components/protected-view.tsx`: new shared route-guard wrapper that checks for a session token, validates it via API, and gates rendering until auth is confirmed.
+- `frontend/src/app/deposit/page.tsx`: wrap deposit placeholder content with the shared protected-view guard.
+- `frontend/src/app/withdraw/page.tsx`: wrap withdraw placeholder content with the shared protected-view guard.
+- `frontend/src/app/transfer/page.tsx`: wrap transfer placeholder content with the shared protected-view guard.
+- `frontend/src/app/history/page.tsx`: wrap history placeholder content with the shared protected-view guard.
+
+**Criteria → implementation:**
+- Protected navigation for deposit/withdraw/transfer/history requires signed-in access → all four pages now render through a shared guard that checks session presence and validates token against protected API.
+- Invalid or missing session redirects before protected content is shown → guard displays a neutral checking state and runs `router.replace("/sign-in")` for missing tokens or `401` responses, clearing stale session tokens first.
+
+**Risks / edge cases:**
+- Non-auth API failures during guard validation (e.g., backend unavailable) could block access for valid users; handle this by showing an explicit error/retry state rather than rendering protected content.
+- Repeated per-page validation calls add extra requests; acceptable for this correction ticket to enforce spec-compliant protection consistently.
