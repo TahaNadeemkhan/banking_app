@@ -110,3 +110,21 @@
 - Backend auth/session behavior may vary by earlier/later tickets; API helper should still expose clear backend errors to users rather than failing silently.
 - Transfer requires recipient while deposit/withdraw do not; keep this rule configurable in shared form to avoid regressions.
 - Network failures and non-JSON API errors could hide actionable feedback; include robust fallback error messaging.
+
+## GLA-457 · Implement deposit/withdraw/transfer forms with client-side safeguards (attempt 2 correction)
+
+**Approach:** Keep the existing frontend form work unchanged and restore the missing backend integration surface by implementing `POST /withdraw` and `POST /transfer` in FastAPI. Reuse existing amount parsing and account lookup conventions, enforce insufficient-funds and recipient validation, and return updated balance values so withdraw/transfer success states can show backend-confirmed balances.
+
+**Files:**
+- `backend/app/main.py`: add request model(s) and handlers for `POST /withdraw` and `POST /transfer`, including transactional balance debit + ledger insert logic and validation errors.
+- `backend/tests/test_withdraw_transfer_api.py`: add endpoint tests proving success paths, insufficient-funds behavior, recipient-required behavior, and no-mutation guarantees for failed actions.
+
+**Criteria → implementation:**
+- Money forms must integrate with functional API endpoints for all three actions → implement `POST /withdraw` and `POST /transfer` alongside existing `POST /deposit` contract so frontend calls no longer return 404.
+- Withdraw/transfer failures are clearly handled with no incorrect balance mutations → return validation/insufficient-funds errors and assert DB state remains unchanged in tests.
+- Successful withdraw/transfer actions can show updated-balance confirmations → return `{"balance": <updated amount>}` from both endpoints after atomic debit + transaction write.
+
+**Risks / edge cases:**
+- Concurrent requests could overdraw balance if writes are non-atomic; use `BEGIN IMMEDIATE` and in-transaction read/check/update.
+- Transfer recipient input may be blank/whitespace; trim and reject empty values with a clear message.
+- Maintaining conventions with existing deposit endpoint is important for frontend compatibility; keep response shape and error style aligned.
