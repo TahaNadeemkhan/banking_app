@@ -49,6 +49,13 @@ class DepositResponse(BaseModel):
     balance: float
 
 
+class TransferRequest(BaseModel):
+    amount: Any
+    recipient_reference: Any = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class TransactionHistoryItem(BaseModel):
     action_type: str
     amount: float
@@ -155,6 +162,117 @@ def deposit(
         connection.execute(
             "INSERT INTO transactions(account_id, action_type, amount_minor) VALUES (?, ?, ?);",
             (account_id, "deposit", amount_minor),
+        )
+
+        updated_balance_minor = connection.execute(
+            "SELECT balance_minor FROM accounts WHERE id = ?;",
+            (account_id,),
+        ).fetchone()["balance_minor"]
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return DepositResponse(balance=_amount_minor_to_float(updated_balance_minor))
+
+
+@app.post("/withdraw", response_model=DepositResponse)
+def withdraw(
+    payload: DepositRequest,
+    user_id: int = Depends(get_authenticated_user_id),
+) -> DepositResponse:
+    amount_minor = _parse_amount_to_minor(payload.amount)
+
+    connection = connect_sqlite(get_database_path())
+    try:
+        connection.execute("BEGIN IMMEDIATE;")
+
+        account = connection.execute(
+            "SELECT id, balance_minor FROM accounts WHERE user_id = ?;",
+            (user_id,),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        if amount_minor > account["balance_minor"]:
+            raise HTTPException(status_code=422, detail="Insufficient funds.")
+
+        account_id = account["id"]
+        connection.execute(
+            """
+            UPDATE accounts
+            SET balance_minor = balance_minor - ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+            """,
+            (amount_minor, account_id),
+        )
+        connection.execute(
+            "INSERT INTO transactions(account_id, action_type, amount_minor) VALUES (?, ?, ?);",
+            (account_id, "withdraw", amount_minor),
+        )
+
+        updated_balance_minor = connection.execute(
+            "SELECT balance_minor FROM accounts WHERE id = ?;",
+            (account_id,),
+        ).fetchone()["balance_minor"]
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return DepositResponse(balance=_amount_minor_to_float(updated_balance_minor))
+
+
+@app.post("/transfer", response_model=DepositResponse)
+def transfer(
+    payload: TransferRequest,
+    user_id: int = Depends(get_authenticated_user_id),
+) -> DepositResponse:
+    recipient_reference = ""
+    if payload.recipient_reference is not None:
+        recipient_reference = str(payload.recipient_reference).strip()
+    if recipient_reference == "":
+        raise HTTPException(status_code=422, detail="Recipient reference is required.")
+
+    amount_minor = _parse_amount_to_minor(payload.amount)
+
+    connection = connect_sqlite(get_database_path())
+    try:
+        connection.execute("BEGIN IMMEDIATE;")
+
+        account = connection.execute(
+            "SELECT id, balance_minor FROM accounts WHERE user_id = ?;",
+            (user_id,),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        if amount_minor > account["balance_minor"]:
+            raise HTTPException(status_code=422, detail="Insufficient funds.")
+
+        account_id = account["id"]
+        connection.execute(
+            """
+            UPDATE accounts
+            SET balance_minor = balance_minor - ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+            """,
+            (amount_minor, account_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO transactions(account_id, action_type, amount_minor, recipient_reference)
+            VALUES (?, ?, ?, ?);
+            """,
+            (account_id, "transfer", amount_minor, recipient_reference),
         )
 
         updated_balance_minor = connection.execute(

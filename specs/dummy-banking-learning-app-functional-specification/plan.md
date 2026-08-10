@@ -86,3 +86,45 @@
 - Multiple transactions can share the same timestamp granularity in SQLite; include `id` as a tie-breaker in ordering.
 - Authenticated user without an account should not leak or fabricate history; return `404` for missing account.
 - Response formatting must stay UI-friendly; convert minor units to decimal float consistently with existing balance response behavior.
+
+## GLA-457 · Implement deposit/withdraw/transfer forms with client-side safeguards
+
+**Approach:** Build a reusable client-side money-action form component used by dedicated deposit, withdraw, and transfer pages. Centralize amount validation and precision normalization in shared utilities so each form enforces the same rules before hitting the API. Integrate each form with the corresponding backend endpoint and surface success/error feedback from responses, while preventing duplicate submits by disabling controls during in-flight requests.
+
+**Files:**
+- `frontend/src/lib/money.ts`: shared amount parsing/validation helpers and two-decimal normalization logic used by all money-action forms.
+- `frontend/src/lib/api.ts`: add typed money-action API request helper(s) for deposit/withdraw/transfer with consistent error handling.
+- `frontend/src/components/money-action-form.tsx`: reusable form UI/logic for amount input, optional recipient input, client validation, in-flight submit lock, and success/error messages.
+- `frontend/src/app/deposit/page.tsx`: deposit page that configures the shared form to call `POST /deposit`.
+- `frontend/src/app/withdraw/page.tsx`: withdraw page that configures the shared form to call `POST /withdraw`.
+- `frontend/src/app/transfer/page.tsx`: transfer page that configures the shared form to call `POST /transfer` and require recipient reference.
+- `frontend/src/app/page.tsx`: add links/navigation entry points to the three money-action pages so flows are reachable.
+
+**Criteria → implementation:**
+- Blank, non-numeric, zero, and negative amounts are blocked client-side with clear messages → enforce shared validation (`required`, numeric format, `> 0`) and render inline corrective errors without issuing API requests.
+- Submit button is disabled or debounced during request to prevent duplicate processing → disable submit and relevant inputs while request is pending and ignore re-submit until completion.
+- Successful actions show confirmation and updated balance consistent with backend response → render success state using returned `balance` and clear prior error state after successful API completion.
+- Precision handling (normalize or explicit precision validation) → normalize valid numeric input to two decimal places before request payload submission and keep behavior consistent across all forms.
+
+**Risks / edge cases:**
+- Backend auth/session behavior may vary by earlier/later tickets; API helper should still expose clear backend errors to users rather than failing silently.
+- Transfer requires recipient while deposit/withdraw do not; keep this rule configurable in shared form to avoid regressions.
+- Network failures and non-JSON API errors could hide actionable feedback; include robust fallback error messaging.
+
+## GLA-457 · Implement deposit/withdraw/transfer forms with client-side safeguards (attempt 2 correction)
+
+**Approach:** Keep the existing frontend form work unchanged and restore the missing backend integration surface by implementing `POST /withdraw` and `POST /transfer` in FastAPI. Reuse existing amount parsing and account lookup conventions, enforce insufficient-funds and recipient validation, and return updated balance values so withdraw/transfer success states can show backend-confirmed balances.
+
+**Files:**
+- `backend/app/main.py`: add request model(s) and handlers for `POST /withdraw` and `POST /transfer`, including transactional balance debit + ledger insert logic and validation errors.
+- `backend/tests/test_withdraw_transfer_api.py`: add endpoint tests proving success paths, insufficient-funds behavior, recipient-required behavior, and no-mutation guarantees for failed actions.
+
+**Criteria → implementation:**
+- Money forms must integrate with functional API endpoints for all three actions → implement `POST /withdraw` and `POST /transfer` alongside existing `POST /deposit` contract so frontend calls no longer return 404.
+- Withdraw/transfer failures are clearly handled with no incorrect balance mutations → return validation/insufficient-funds errors and assert DB state remains unchanged in tests.
+- Successful withdraw/transfer actions can show updated-balance confirmations → return `{"balance": <updated amount>}` from both endpoints after atomic debit + transaction write.
+
+**Risks / edge cases:**
+- Concurrent requests could overdraw balance if writes are non-atomic; use `BEGIN IMMEDIATE` and in-transaction read/check/update.
+- Transfer recipient input may be blank/whitespace; trim and reject empty values with a clear message.
+- Maintaining conventions with existing deposit endpoint is important for frontend compatibility; keep response shape and error style aligned.

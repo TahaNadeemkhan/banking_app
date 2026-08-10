@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { API_BASE_URL, fetchHealth } from "@/lib/api";
 
@@ -39,6 +40,29 @@ export default function HomePage() {
       <div className="w-full rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <p className="text-sm text-slate-500">Health check</p>
         <p className="mt-1 text-sm font-medium">{status}</p>
+      </div>
+      <div className="w-full rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <p className="text-sm text-slate-500">Money actions</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Link
+            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-800"
+            href="/deposit"
+          >
+            Deposit
+          </Link>
+          <Link
+            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-800"
+            href="/withdraw"
+          >
+            Withdraw
+          </Link>
+          <Link
+            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-800"
+            href="/transfer"
+          >
+            Transfer
+          </Link>
+        </div>
       </div>
     </main>
   );
